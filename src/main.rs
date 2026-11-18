@@ -7,15 +7,15 @@ use std::time::Duration;
 
 fn main() {
     let settings = read_args().unwrap_or_else(|err| {
-        eprintln!("featherdown: {err}");
+        eprintln!("paperweight: {err}");
         std::process::exit(2);
     });
     let port = settings.port.get();
     let listener = TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|err| {
-        eprintln!("featherdown: can't listen on 127.0.0.1:{port} ({err})");
+        eprintln!("paperweight: can't listen on 127.0.0.1:{port} ({err})");
         std::process::exit(1);
     });
-    println!("featherdown: listening on http://127.0.0.1:{port}");
+    println!("paperweight: listening on http://127.0.0.1:{port}");
 
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
@@ -23,7 +23,7 @@ fn main() {
 
         let _ = stream.read_timeout();
 
-        let body = "hello from featherdown\n";
+        let body = "hello from paperweight\n";
         let response = format!(
             "HTTP/1.1 200 OK\r\nContentType: text/plain\r\nContentLength: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
@@ -42,11 +42,12 @@ struct Settings {
     queue: NonZeroU8,
 }
 
-impl Default for Settings {
-    fn default() -> Self {
+impl Settings {
+    /// `url` is required and has no sensible default; everything else does.
+    fn new(url: String) -> Self {
         Self {
             postdir: String::from("./posts"),
-            url: String::from("value"),
+            url,
             title: String::from("My Site"),
             threads: NonZeroU16::new(8).unwrap(),
             port: NonZeroU16::new(8080).unwrap(),
@@ -58,6 +59,7 @@ impl Default for Settings {
 #[derive(Debug, PartialEq)]
 enum ArgError {
     UnknownFlag(String),
+    MissingFlag(&'static str),
     MissingValue(&'static str),
     InvalidValue {
         flag: &'static str,
@@ -71,6 +73,7 @@ impl fmt::Display for ArgError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ArgError::UnknownFlag(flag) => write!(f, "unknown flag: {flag}"),
+            ArgError::MissingFlag(flag) => write!(f, "{flag} is required"),
             ArgError::MissingValue(flag) => write!(f, "{flag}: missing value"),
             ArgError::InvalidValue { flag, raw, source, expected } => {
                 write!(f, "{flag}: invalid value '{raw}' ({source}); expected {expected}")
@@ -94,7 +97,9 @@ fn read_args() -> Result<Settings, ArgError> {
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Settings, ArgError> {
     let mut args = args.into_iter();
-    let mut settings = Settings::default();
+    // url is filled in after the loop, once we know --url was given.
+    let mut settings = Settings::new(String::new());
+    let mut url = None;
     const POST_DIR_FLAG: &str = "--posts";
     const URL_FLAG: &str = "--url";
     const TITLE_FLAG: &str = "--title";
@@ -107,7 +112,13 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Settings, ArgErr
     while let Some(arg) = args.next() {
         match arg.as_str() {
             POST_DIR_FLAG => settings.postdir = next_value(&mut args, POST_DIR_FLAG)?,
-            URL_FLAG => settings.url = next_value(&mut args, URL_FLAG)?,
+            URL_FLAG => {
+                let value = next_value(&mut args, URL_FLAG)?;
+                if value.trim().is_empty() {
+                    return Err(ArgError::MissingValue(URL_FLAG));
+                }
+                url = Some(value);
+            }
             TITLE_FLAG => settings.title = next_value(&mut args, TITLE_FLAG)?,
             THREADS_FLAG => {
                 settings.threads = parse_number(THREADS_FLAG, next_value(&mut args, THREADS_FLAG)?, U16_RANGE)?
@@ -121,6 +132,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Settings, ArgErr
             _ => return Err(ArgError::UnknownFlag(arg)),
         }
     }
+    settings.url = url.ok_or(ArgError::MissingFlag(URL_FLAG))?;
     Ok(settings)
 }
 
@@ -148,8 +160,15 @@ mod tests {
         list.iter().map(|s| s.to_string()).collect()
     }
 
+    const URL: &str = "https://example.com";
+
     fn parse(list: &[&str]) -> Result<Settings, ArgError> {
         parse_args(args(list))
+    }
+
+    /// Like `parse`, but supplies the required `--url` first.
+    fn parse_with_url(list: &[&str]) -> Result<Settings, ArgError> {
+        parse_args(args(&["--url", URL]).into_iter().chain(args(list)))
     }
 
     fn nz16(n: u16) -> NonZeroU16 {
@@ -172,9 +191,9 @@ mod tests {
 
     #[test]
     fn default_settings() {
-        let settings = Settings::default();
+        let settings = Settings::new(URL.into());
         assert_eq!(settings.postdir, "./posts");
-        assert_eq!(settings.url, "value");
+        assert_eq!(settings.url, URL);
         assert_eq!(settings.title, "My Site");
         assert_eq!(settings.threads.get(), 8);
         assert_eq!(settings.port.get(), 8080);
@@ -182,8 +201,8 @@ mod tests {
     }
 
     #[test]
-    fn no_args_gives_defaults() {
-        assert_eq!(parse(&[]), Ok(Settings::default()));
+    fn only_url_gives_defaults() {
+        assert_eq!(parse_with_url(&[]), Ok(Settings::new(URL.into())));
     }
 
     // ---- successful parsing ----
@@ -214,34 +233,35 @@ mod tests {
     #[test]
     fn unspecified_flags_keep_defaults() {
         assert_eq!(
-            parse(&["--port", "9000"]),
-            Ok(Settings { port: nz16(9000), ..Settings::default() })
+            parse_with_url(&["--port", "9000"]),
+            Ok(Settings { port: nz16(9000), ..Settings::new(URL.into()) })
         );
     }
 
     #[test]
     fn flag_order_does_not_matter() {
-        assert_eq!(
-            parse(&["--port", "9000", "--title", "X"]),
-            parse(&["--title", "X", "--port", "9000"])
-        );
+        let a = parse(&["--port", "9000", "--url", URL, "--title", "X"]);
+        let b = parse(&["--title", "X", "--port", "9000", "--url", URL]);
+        assert!(a.is_ok());
+        assert_eq!(a, b);
     }
 
     #[test]
     fn last_repeated_flag_wins() {
-        let settings = parse(&["--port", "1000", "--port", "2000"]).unwrap();
+        let settings = parse_with_url(&["--port", "1000", "--port", "2000", "--url", "https://b.example"]).unwrap();
         assert_eq!(settings.port.get(), 2000);
+        assert_eq!(settings.url, "https://b.example");
     }
 
     #[test]
     fn string_values_with_spaces_are_kept_whole() {
-        let settings = parse(&["--title", "My Cool Blog"]).unwrap();
+        let settings = parse_with_url(&["--title", "My Cool Blog"]).unwrap();
         assert_eq!(settings.title, "My Cool Blog");
     }
 
     #[test]
     fn numeric_bounds_parse() {
-        let settings = parse(&["--threads", "1", "--port", "65535", "--queue", "255"]).unwrap();
+        let settings = parse_with_url(&["--threads", "1", "--port", "65535", "--queue", "255"]).unwrap();
         assert_eq!(settings.threads.get(), 1);
         assert_eq!(settings.port.get(), u16::MAX);
         assert_eq!(settings.queue.get(), u8::MAX);
@@ -264,6 +284,18 @@ mod tests {
     }
 
     // ---- errors ----
+
+    #[test]
+    fn url_is_required() {
+        assert_eq!(parse(&[]), Err(ArgError::MissingFlag("--url")));
+        assert_eq!(parse(&["--port", "9000"]), Err(ArgError::MissingFlag("--url")));
+    }
+
+    #[test]
+    fn empty_url_is_rejected() {
+        assert_eq!(parse(&["--url", ""]), Err(ArgError::MissingValue("--url")));
+        assert_eq!(parse(&["--url", "   "]), Err(ArgError::MissingValue("--url")));
+    }
 
     #[test]
     fn unknown_flag_is_rejected() {
@@ -318,6 +350,7 @@ mod tests {
             "unknown flag: --nope"
         );
         assert_eq!(ArgError::MissingValue("--port").to_string(), "--port: missing value");
+        assert_eq!(ArgError::MissingFlag("--url").to_string(), "--url is required");
         assert_eq!(
             parse(&["--queue", "0"]).unwrap_err().to_string(),
             "--queue: invalid value '0' (number would be zero for non-zero type); expected 1-255"
