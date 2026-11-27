@@ -1,6 +1,8 @@
-[package]
-name = "paperweight"
-version = "0.1.0"
-edition = "2024"
+[workspace]
+members = ["paperweight", "paperweight-build"]
+resolver = "3"
 
-[dependencies]
+[workspace.package]
+version = "0.1.1"
+edition = "2024"
+license-file = "LICENSE"

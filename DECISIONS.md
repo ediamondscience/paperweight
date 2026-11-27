@@ -212,7 +212,7 @@ dependency is code we're trusting on the user's behalf.
 
 ## 13. `--url` is required and not validated
 
-*2026-11-18*
+*2026-11-18* · **Superseded by #24**
 
 **Decision:**
 - The server refuses to start without `--url`, and an empty value is rejected.
@@ -244,3 +244,236 @@ Requiring the flag means nobody gets broken links without noticing.
 **Rejected:**
 - Calling `process::exit` from helper functions. It's untestable, and error handling ends
   up scattered.
+
+## 15. The builder uses pulldown-cmark for Markdown
+
+*2026-11-24*
+
+**Decision:** `paperweight-build` converts Markdown with
+[pulldown-cmark](https://crates.io/crates/pulldown-cmark), using `default-features = false`
+and the `html` feature. The server doesn't use it.
+
+**Why:**
+- It follows the CommonMark spec, and Rust's own documentation tool and mdBook rely on it.
+- It brings in only small, ubiquitous crates (`memchr`, `bitflags`, `unicase`, plus
+  `pulldown-cmark-escape` from the same project).
+- It outputs a stream of events, so one pass gives us the title, summary and body (#8), and
+  lets us adjust links on the way.
+
+**Rejected:**
+- **markdown-rs** (`markdown`): the fewest dependencies (one), but it has mostly one
+  maintainer and much less use. It also strips raw HTML by default, which works against #10.
+- **comrak:** around 18 dependencies, including proc-macros. Too heavy for #12.
+- **Shelling out to `cmark` or `pandoc`:** one more program for every user to install. pandoc
+  is also very large.
+- **A hand-written parser:** large, likely buggy, and incomplete (#12).
+
+## 16. No drafts
+
+*2026-11-24*
+
+**Decision:** The builder publishes every post on the branch it builds. There's no draft
+flag, no "unpublished" folder, and no preview mode.
+
+**Why:** Post it or don't. Anyone who wants to work on a post privately can keep it out of
+the branch until it's ready, using git the way they already do.
+
+**Rejected:**
+- Draft markers or a drafts folder. Extra syntax and extra code for something git already
+  handles.
+- A local preview tool. Maybe later, as its own decision.
+
+## 17. Links work the same as they do in the repo
+
+*2026-11-24*
+
+**Decision:** Relative Markdown links are resolved the way they would be when browsing the
+repo, for example on GitHub or in an editor.
+- A link to a `.md` file is rewritten to point at that file's rendered HTML. For example,
+  `../other-post/index.md` becomes `../other-post/`.
+- Links to images and other files keep working, because those files are copied alongside
+  the HTML.
+
+**Why:** Authors write links once and they work everywhere: in their editor, on their git
+host and on the site.
+
+**Rejected:**
+- Site-specific link syntax, or making authors write the final URLs by hand.
+
+## 18. The home page lists recent posts
+
+*2026-11-24*
+
+**Decision:** `/` lists the most recent posts with their summaries and links to `/posts/`.
+It isn't customizable for now.
+
+**Why:** It's the expected default and needs no configuration.
+
+**Rejected (for now):**
+- An author-supplied home page. We may revisit this later as a new decision.
+
+## 19. Other files come in through Markdown links, with `static/` for special cases
+
+*2026-11-24*
+
+**Decision:**
+- Images and other files a post uses live in the post's folder and are referenced with
+  ordinary Markdown links.
+- A `static/` folder at the repo root is copied as-is to the site root. It's for files that
+  must sit at fixed paths, such as `favicon.ico`, `robots.txt` or `404.html`.
+
+**Why:** Normal Markdown linking covers almost everything. `static/` handles the few files
+whose location is dictated by browsers or crawlers, without adding a feature for each one.
+
+## 20. The feed is RSS 2.0 with the full post
+
+*2026-11-24*
+
+**Decision:** `/feed.xml` is an RSS 2.0 feed, and each item contains the post's full
+rendered HTML.
+
+**Why:** RSS 2.0 is what readers expect. Full content is what most feed-reader users prefer.
+
+**Rejected:**
+- Atom.
+- Summary-only items.
+
+## 21. No styling syntax beyond plain Markdown
+
+*2026-11-24*
+
+**Decision:**
+- Authors' CSS can target only the elements that plain Markdown and the fixed skeleton
+  (#9) produce.
+- We won't enable or invent syntax for attaching classes, IDs or styles to Markdown
+  elements.
+- The skeleton includes a top bar with the site title and links to the home page and post
+  list.
+- A post's title and its URL are independent; matching them is up to the author.
+
+**Why:** Styling individual elements leads straight to a custom language and a translator to
+maintain. Anyone who really needs one red paragraph can write raw HTML, which #10 already
+allows.
+
+**Rejected:**
+- Attribute syntax, such as `{.class #id}`.
+- Custom directives or shortcodes.
+
+## 22. A post is a folder
+
+*2026-11-26*
+
+**Decision:**
+- Each post is a folder under `posts/`. It holds `index.md` (or `index.html`) plus every
+  file the post links to, such as images or downloads.
+- The folder name is the URL slug.
+- The builder renders the Markdown and copies the other files next to the generated HTML.
+- `/posts/` lists every post on a single page, with no pagination.
+
+**Why:**
+- Each post is self-contained, so moving, renaming or deleting one means moving one folder.
+- Relative links behave the same in the repo and on the site (#17).
+
+**Rejected:**
+- Flat `posts/*.md` files with a shared assets folder. Asset links break or collide, and a
+  post's files end up scattered.
+- Pagination. Even hundreds of posts make a small page.
+
+## 23. The server binary has no third-party dependencies
+
+*2026-11-26*
+
+**Decision:**
+- paperweight is a Cargo workspace with two separate programs.
+  - `paperweight` (the server) has **no** third-party dependencies.
+  - `paperweight-build` holds every dependency, such as pulldown-cmark (#15).
+- They're installed together in one step, so users don't have to think about there being
+  two.
+- This tightens #12: dependencies in the server aren't just discouraged, they're ruled out.
+
+**Why:** The only code exposed to the network should be our server code and the reverse
+proxy (#11). Those are the only things a user has to watch for CVEs. `cargo tree -p
+paperweight` should always print nothing beyond the package itself.
+
+**Rejected:**
+- One binary with `serve` and `build` subcommands. It's simpler to ship, but it puts the
+  builder's dependencies into the network-facing binary.
+
+## 24. Config lives in the posts repo and is the only source
+
+*2026-11-26*
+
+**Decision:**
+- Both programs read one file, `paperweight.conf`, at the root of the posts repo.
+- The format is plain `key = value` lines with `#` comments, parsed with the standard
+  library.
+- No command-line flags override it.
+- `url` is a required key. The builder refuses to run without it or with an empty value,
+  and otherwise accepts it as-is, the same rule as #13. The server doesn't need it.
+
+**Why:**
+- Site settings are versioned alongside the posts.
+- Changing a setting is just another commit, so there's one place to look and nothing to
+  keep in sync.
+- A simple key/value format avoids pulling TOML and serde into the server (#23).
+
+**Rejected:**
+- A config file on the VPS. It splits settings away from the site they describe.
+- Flags that override the config. They create a second source of truth.
+- TOML. It needs crates in the server.
+
+## 25. Each program takes one data directory with a fixed layout
+
+*2026-11-26*
+
+**Decision:**
+- `paperweight` and `paperweight-build` each take exactly one argument: a data directory.
+- The layout inside it is fixed:
+  - `<data>/repo/` is a git clone of the posts repo. It contains `paperweight.conf` (#24).
+  - `<data>/site/` is the built output. It's the only directory the server serves.
+- The user creates the clone once with `git clone <remote> <data>/repo`.
+- `paperweight.conf` never contains a filesystem path.
+- The build schedule lives in the systemd timer we ship, not in the config.
+
+**Why:**
+- Anyone who can push to the posts repo controls the config. If the config could set the
+  served directory, a compromised git account could expose the whole filesystem.
+- The data directory is chosen by the admin on the machine, outside the repo's control.
+- It also solves bootstrapping: both programs need to know where the repo is before they
+  can read a config file inside it.
+- Setup is one `git clone` and one path.
+
+**Rejected:**
+- Paths in `paperweight.conf`. That lets repo pushes redirect what the server exposes.
+- The builder cloning the repo itself. The remote URL would need to be stored somewhere
+  outside the repo, which means a second config.
+- A separate argument for each path. More to set up, for no benefit.
+
+## 26. URLs in raw HTML are rewritten by a small scanner
+
+*2026-11-26*
+
+**Decision:**
+- The builder rewrites URLs inside raw HTML too, not just in Markdown link syntax. It
+  looks at the `href`, `src`, `poster` and `srcset` attributes of every tag.
+  - In Markdown posts and pages, a raw-HTML link to a `.md` file points at the rendered
+    page, the same as a Markdown link (#17).
+  - In the feed, relative and root-relative URLs are made absolute. This applies to raw
+    HTML in Markdown and to the whole body of HTML posts.
+- HTML posts are still served byte for byte on the site. Only their feed copy changes.
+- The rewriting is done by a small scanner in the builder, not an HTML parser. It skips
+  comments and the contents of `<script>` and `<style>`. Anything it doesn't recognize is
+  copied unchanged.
+
+**Why:**
+- Raw HTML is the escape hatch (#10, #21). Without this, a `.md` link written in raw HTML
+  worked on the git host but returned a 404 on the site.
+- RSS 2.0 doesn't say what a relative URL in an item is relative to, and feed readers
+  disagree. Absolute URLs work in all of them.
+- A missed URL is left as the author wrote it, so the scanner can only improve on not
+  rewriting at all.
+
+**Rejected:**
+- Leaving raw HTML alone. It breaks #17 and gives some readers broken images.
+- An HTML parsing crate such as html5ever or lol_html. Correct, but each brings a large
+  dependency tree, against #12.

@@ -1,0 +1,9 @@
+[package]
+name = "paperweight"
+description = "The paperweight server: serves the built site directory."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+# DECISIONS #23: the server has no third-party dependencies. Keep this table empty.
+[dependencies]
