@@ -59,9 +59,15 @@ jobs:
             echo "::endgroup::"
           done
 
+      # If the release already exists (made by hand on GitHub, or by an earlier run of
+      # this job), attach the packages to it instead of failing.
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" target/deb/*.deb \
-            --title "paperweight $GITHUB_REF_NAME" --generate-notes
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" target/deb/*.deb --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" target/deb/*.deb \
+              --title "paperweight $GITHUB_REF_NAME" --generate-notes
+          fi
