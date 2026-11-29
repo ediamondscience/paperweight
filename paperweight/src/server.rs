@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io::{self, Read};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpListener, TcpStream};
 use std::num::{NonZeroU8, NonZeroU16};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -13,6 +13,11 @@ use std::time::Duration;
 
 use crate::http::{self, Method, ReadHeadError, RequestError, Response, Status};
 use crate::site::{self, Resolved};
+
+/// Where the server listens. Fixed in the binary, not configurable (DECISIONS #29):
+/// paperweight is only ever reached through a reverse proxy on the same machine, which
+/// handles slow or hostile clients (#11).
+pub const ADDRESS: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8080);
 
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -141,4 +146,16 @@ fn open(path: &Path, status: Status) -> Option<Response> {
     let file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     Some(Response::file(status, file, len, site::content_type(path)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listens_only_on_loopback() {
+        // DECISIONS #11, #29: never reachable from outside the machine without a proxy.
+        assert!(ADDRESS.ip().is_loopback());
+        assert_eq!(ADDRESS.to_string(), "127.0.0.1:8080");
+    }
 }

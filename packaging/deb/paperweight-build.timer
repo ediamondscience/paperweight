@@ -1,0 +1,9 @@
+[Unit]
+Description=Rebuild the paperweight blog every 5 minutes (DECISIONS #5)
+Documentation=https://github.com/ediamondscience/paperweight
+
+[Timer]
+OnCalendar=*:0/5
+
+[Install]
+WantedBy=timers.target

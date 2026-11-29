@@ -7,8 +7,7 @@ It's for developers who want to write in their editor, `git push`, and have the 
 up a few minutes later. You don't have to babysit a PHP install, an npm dependency tree,
 or a framework that wants to own your site.
 
-> **Status:** early development. The server and builder both work, but there's no
-> packaging or systemd units yet, so setup is manual.
+> **Status:** early development. Packaged as a `.deb` for Ubuntu 22.04 and newer.
 
 ## Goals
 
@@ -91,30 +90,81 @@ network traffic and well under a second of CPU. Because the builder is just a co
 can also run it from a git hook or a CI job if you want posts to go live instantly.
 paperweight doesn't require either.
 
+## Install
+
+On Ubuntu 22.04 or newer, download the package for your machine from the
+[latest release](https://github.com/ediamondscience/paperweight/releases/latest)
+(`amd64`, or `arm64` for ARM servers) and install it:
+
+```sh
+sudo apt install ./paperweight_0.1.2_amd64.deb
+```
+
+The package contains:
+- both programs;
+- two system users: `paperweight-build` writes the site, and `paperweight` serves it with
+  read-only access;
+- the data directory, `/var/lib/paperweight`;
+- `paperweight.service`, the server;
+- `paperweight-build.timer`, which runs the builder every 5 minutes.
+
+Both units start automatically, on install and on every boot, but they do nothing until
+your posts repo is cloned.
+
+The binaries are fully static, so the same package works on every Ubuntu release.
+
 ## Setup
 
-1. Install paperweight. This will eventually install both programs and the systemd
-   units; for now, build them with `cargo build --release`.
-2. Clone your posts repo into the data directory. It needs full history, not a shallow
-   clone (`--depth`), because post dates come from it.
+1. **Private repo only:** give the builder a deploy key. For a public repo, skip this
+   step and clone over `https://` in step 2.
    ```sh
-   git clone git@github.com:you/blog.git /var/lib/paperweight/repo
+   sudo -u paperweight-build -H ssh-keygen -t ed25519 -N '' -f /var/lib/paperweight-build/.ssh/id_ed25519
+   sudo cat /var/lib/paperweight-build/.ssh/id_ed25519.pub
    ```
-3. Run the builder every few minutes, and the server continuously:
+   Add the printed key to the repo as a read-only deploy key. On GitHub that's
+   **Settings → Deploy keys**.
+2. Clone your posts repo as the builder. It needs full history, not a shallow clone
+   (`--depth`), because post dates come from it.
    ```sh
-   paperweight-build /var/lib/paperweight   # from a timer
-   paperweight /var/lib/paperweight         # long-running
+   sudo -u paperweight-build -H git clone git@github.com:you/blog.git /var/lib/paperweight/repo
    ```
-   The builder updates the clone to match its upstream branch exactly, following
-   force-pushes and discarding local changes, then rebuilds if anything changed. Run the
-   builder as a user that can write to the data directory. Run the server as a different
-   user that can only read it.
+   The first SSH clone asks you to confirm the host's key. Check it against the
+   fingerprints your git host publishes.
+3. Build the site and start serving it:
+   ```sh
+   sudo systemctl start paperweight-build paperweight
+   ```
+   From then on, the timer rebuilds every 5 minutes, and both units start on boot.
 4. Point Caddy at it:
    ```
    blog.example.com {
        reverse_proxy 127.0.0.1:8080
    }
    ```
+   Once HTTPS is working, you can also tell browsers to only ever use HTTPS for your
+   site. Browsers remember this for the `max-age` you set (here, a year), so add it only
+   after you're sure you'll keep HTTPS:
+   ```
+   blog.example.com {
+       reverse_proxy 127.0.0.1:8080
+       header Strict-Transport-Security "max-age=31536000"
+   }
+   ```
+   paperweight sends the headers that matter for its own responses: a `Content-Type`
+   with `charset=utf-8` on all text, and `X-Content-Type-Options: nosniff`.
+
+Day to day:
+- `journalctl -u paperweight-build` shows each build's result and any warnings or errors.
+- After changing `threads` or `queue`, run `sudo systemctl restart paperweight`.
+- Each build updates the clone to match its upstream branch exactly. It follows
+  force-pushes and throws away any local changes in the clone.
+- Removing the package, even with `purge`, keeps the users, the clone and the deploy key.
+
+**Without the package** (other distros): build with `cargo build --release`. Then run
+`paperweight-build <data-dir>` from a timer and `paperweight <data-dir>` as a
+long-running service, as two different users. The builder writes the data directory; the
+server should only be able to read it. The units in [packaging/deb/](packaging/deb/) are
+a starting point.
 
 ## Writing posts
 
@@ -194,17 +244,17 @@ title = My Blog
 | --- | ------- | ------- | ------- |
 | `url` | **required** | builder | Public base URL of the site, used for absolute links in RSS. It isn't validated, so make sure it matches your real URL. |
 | `title` | `My Site` | builder | Site title, shown in the top bar and the feed |
-| `port` | `8080` | server | Port to listen on, on 127.0.0.1 (1–65535) |
 | `threads` | `8` | server | Worker threads (1–65535) |
 | `queue` | `255` | server | Accepted connections that can wait for a free worker (1–255) |
 
 - **When changes apply:** the builder rereads the config on every run, so `url` and `title`
   changes go live with the next build. The server reads it at startup, so changes to
-  `port`, `threads` or `queue` need a restart.
+  `threads` or `queue` need a restart.
 - **Validation:** both programs check the whole file, so a broken config fails the next
   build immediately, and the server refuses to start with it.
-- **No paths:** the config never contains filesystem paths. Anyone who can push to the repo
-  can change it, so it must not be able to change what the server exposes.
+- **No paths or addresses:** anyone who can push to the repo can change the config, so it
+  can't change what the server exposes or where it listens. The server always listens on
+  `127.0.0.1:8080`.
 
 ## Security model
 
@@ -213,16 +263,30 @@ title = My Blog
   - Nothing outside the site directory: no repo, no `.git`, no dotfiles.
   - No directory listings.
   - Paths are resolved and checked before any file is opened.
+  - Tested exhaustively against fixed lists of attack inputs: every combination of up to
+    three path segments, about 300,000 paths, and every one-byte change to a valid
+    request. The same cases run every time, so a failure always reproduces. See
+    [paperweight/tests/hostile_inputs.rs](paperweight/tests/hostile_inputs.rs).
 - **The server has no third-party dependencies.** The only network-facing code to watch
   for CVEs is paperweight's own server code and your reverse proxy.
 - **The served directory isn't configurable from the repo.** It's fixed by the data
   directory, which the admin chooses on the machine.
-- **The server holds no secrets and needs no write access.** Run it as a different user
-  from the builder, with read-only access to the data directory.
+- **The server holds no secrets and needs no write access.** It runs as a different user
+  from the builder, with read-only access to the data directory. It can't read the
+  builder's deploy key.
+- **The packaged services are sandboxed by systemd.** There are no capabilities, no
+  privilege escalation, and system calls are filtered. The filesystem is read-only, except
+  the data directory for the builder.
+  - The server runs in an empty root directory that holds only its own binary and the
+    data directory. It can't see `/etc`, a shell, other programs or other users' files.
+  - It can only create IPv4 sockets, and only exchange traffic with this machine.
+  - To see exactly what's locked down, and what isn't, run
+    `systemd-analyze security paperweight.service`.
 - **Nothing runs per request.** There's no templating, scripting or shelling out on the
   request path.
 - **Network concerns belong to the reverse proxy.** That covers TLS, rate limiting and
-  public exposure. paperweight listens on localhost only.
+  public exposure. paperweight always listens on `127.0.0.1:8080`, and that's built into
+  the binary. Only something on the same machine can reach it.
 
 ## Dependencies
 
@@ -254,6 +318,29 @@ cargo run -p paperweight -- ./data         # then open http://127.0.0.1:8080
 
 The build cache is keyed on the builder's version. Bump the version whenever the generated
 output changes, or delete `data/builds/` while developing.
+
+### Packages and releases
+
+To build a package locally (needs `rustup target add x86_64-unknown-linux-musl`), then
+install-test it in a throwaway Ubuntu container running systemd (needs Docker):
+
+```sh
+packaging/deb/build-deb.sh x86_64-unknown-linux-musl
+packaging/deb/test-in-docker.sh 24.04 target/deb/paperweight_0.1.2_amd64.deb
+```
+
+To release, bump `version` in the root `Cargo.toml`, commit, then push a matching tag:
+
+```sh
+git tag v0.1.2 && git push origin v0.1.2
+```
+
+The [release workflow](.github/workflows/release.yml) then:
+1. runs the tests on amd64, and on arm64 under QEMU;
+2. checks that the server still has no dependencies;
+3. builds both packages;
+4. installs and runs the amd64 package on Ubuntu 22.04, 24.04 and 26.04;
+5. publishes a GitHub release with both packages attached.
 
 ## License
 

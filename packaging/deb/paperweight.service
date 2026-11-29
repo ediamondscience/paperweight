@@ -1,0 +1,56 @@
+[Unit]
+Description=paperweight blog server
+Documentation=https://github.com/ediamondscience/paperweight
+After=network.target
+# Skipped quietly until the posts repo has been cloned.
+ConditionPathExists=/var/lib/paperweight/repo/paperweight.conf
+
+[Service]
+User=paperweight
+Group=paperweight
+ExecStart=/usr/bin/paperweight /var/lib/paperweight
+Restart=on-failure
+RestartSec=5
+# Exit code 2 is a usage or config error. Restarting won't fix it.
+RestartPreventExitStatus=2
+
+# The server only reads files (DECISIONS #27). Take away everything else.
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+# An empty root holding only the (static) binary and the data directory. Nothing else on
+# the machine exists for the server: no /etc, no shell, no other users' files.
+RootDirectory=/usr/lib/paperweight/root
+BindReadOnlyPaths=/usr/bin/paperweight /var/lib/paperweight
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+RemoveIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+# The server listens on 127.0.0.1 only (DECISIONS #29): IPv4 sockets, and traffic to
+# and from this machine only.
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

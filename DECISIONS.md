@@ -477,3 +477,127 @@ paperweight` should always print nothing beyond the package itself.
 - Leaving raw HTML alone. It breaks #17 and gives some readers broken images.
 - An HTML parsing crate such as html5ever or lol_html. Correct, but each brings a large
   dependency tree, against #12.
+
+## 27. The builder and the server run as separate system users
+
+*2026-11-27*
+
+**Decision:** The package creates two system users:
+- `paperweight-build` owns the data directory and is the only user that can write to it.
+- `paperweight` runs the server. It can read the data directory but not write to it.
+
+**Why:**
+- The server is the network-facing part. If it were ever compromised, it couldn't change
+  the site, the clone or the build cache.
+- The builder holds the git credentials (a deploy key, for a private repo). The server
+  never needs them, so it can't read them.
+
+**Rejected:**
+- One shared user. Simpler, but a server bug would then be able to write to everything
+  the builder can.
+
+## 28. Released as a static `.deb` for Ubuntu, built by GitHub Actions
+
+*2026-11-27*
+
+**Decision:**
+- Each release is a GitHub release with two `.deb` packages, `amd64` and `arm64`,
+  installed with `apt install ./paperweight_<version>_<arch>.deb`.
+- They must install and work on every supported Ubuntu LTS release, from 22.04 on.
+- The binaries are static (musl), linked with `rust-lld`, so no glibc version or C
+  toolchain is involved.
+- One package holds both programs, the systemd units, and the setup of the users (#27)
+  and the data directory.
+- Pushing a `v<version>` tag runs a GitHub Actions workflow. It tests on both
+  architectures, builds the packages, install-tests them under systemd on each Ubuntu
+  release, and publishes them. GitHub Actions only builds releases; it never deploys to a
+  blog's server (#5).
+
+**Why:**
+- `apt install ./file.deb` is the simplest install that Ubuntu users already know.
+- Static binaries mean one package per architecture covers every release.
+- Building and testing in CI means a release can't ship untested.
+
+**Rejected (for now):**
+- An apt repository, so `apt upgrade` works. It needs a signing key to guard and an index
+  to host. We may add one later, reusing the same packages.
+- The official Debian or Ubuntu archives. Every crate has to be packaged separately, and
+  review takes months.
+- Building against glibc on a runner. The binaries would then only run on Ubuntu releases
+  at least as new as the runner's.
+
+## 29. The server always listens on `127.0.0.1:8080`
+
+*2026-11-28*
+
+**Decision:**
+- The listen address is built into the server and can't be changed. The `port` key is
+  removed from `paperweight.conf`.
+- The server has no defenses against slow or hostile clients, such as a deadline for the
+  whole request. That's the reverse proxy's job (#11).
+
+**Why:**
+- paperweight is designed to sit behind a reverse proxy on the same machine. Making it
+  hard to expose directly keeps users on that path.
+- The config comes from the posts repo. Like paths (#25), the listen address shouldn't be
+  something a repo push can change.
+
+**Rejected:**
+- A configurable port. It's one more way to run paperweight in a way it isn't designed for.
+- A deadline for each request inside the server. It's defense the proxy already provides.
+
+**Consequences:**
+- One paperweight server per machine. Hosting a second blog on the same machine isn't
+  supported.
+
+## 30. The server runs in an empty root with no network beyond localhost
+
+*2026-11-29*
+
+**Decision:** The packaged `paperweight.service` is locked down as far as systemd allows
+without changing how the server starts:
+- It runs in an empty root directory (`/usr/lib/paperweight/root`). Only the server's
+  own binary and the data directory are mounted into it, read-only.
+- It can create only IPv4 sockets, and can only exchange traffic with this machine.
+- It sees no other users, no other processes, no devices and no SysV IPC. It can't
+  change resource limits or priorities.
+
+**Why:** The server is the only network-facing part. If it were ever compromised, there
+should be nothing around it worth reaching.
+
+**Consequences:** Server features must work within this. The server can't read `/etc`,
+so no hostname lookups, time zone data or system certificates. It can't use IPv6, run
+other programs, or reach the network. A feature that needs any of these needs a new
+decision first.
+
+**Rejected (for now):**
+- `PrivateNetwork=`, which cuts the server off from the network entirely. It needs
+  systemd to open the listening socket and hand it over (socket activation), which
+  changes how the server starts.
+
+## 31. No socket activation, and no `unsafe` code in the server
+
+*2026-11-29*
+
+**Decision:**
+- The server keeps binding its own socket. We don't use systemd socket activation, so
+  `PrivateNetwork=` stays off (#30).
+- The server contains no `unsafe` code. The compiler enforces this with
+  `#![forbid(unsafe_code)]`.
+
+**Why:**
+- `PrivateNetwork=` only helps after an attacker can already run code inside the server.
+  The server is safe Rust with no dependencies, it does almost nothing, and the sandbox
+  (#30) already makes that case hard.
+- Adopting a socket from systemd needs `unsafe`. That would add the only possible source
+  of memory-safety bugs, to defend against a compromise that safe Rust already makes
+  unlikely.
+- The realistic bugs for this server are logic mistakes such as path traversal. The
+  fixed-list tests and the empty root already cover those, and `PrivateNetwork=` adds
+  nothing there.
+- It would add a second unit, a second startup path and a more fragile setup.
+
+**Revisit if:** the server gains a feature that runs foreign code or parses complex input.
+
+**Rejected:**
+- Socket activation with `PrivateNetwork=yes`.

@@ -19,7 +19,6 @@ pub struct Config {
     /// (DECISIONS #13, #24).
     pub url: String,
     pub title: String,
-    pub port: NonZeroU16,
     pub threads: NonZeroU16,
     pub queue: NonZeroU8,
 }
@@ -30,7 +29,6 @@ impl Config {
         Self {
             url: url.into(),
             title: String::from("My Site"),
-            port: NonZeroU16::new(8080).unwrap(),
             threads: NonZeroU16::new(8).unwrap(),
             queue: NonZeroU8::new(255).unwrap(),
         }
@@ -91,7 +89,7 @@ impl std::error::Error for ConfigError {
     }
 }
 
-const KEYS: [&str; 5] = ["url", "title", "port", "threads", "queue"];
+const KEYS: [&str; 4] = ["url", "title", "threads", "queue"];
 const U16_RANGE: &str = "1-65535";
 const U8_RANGE: &str = "1-255";
 
@@ -106,7 +104,6 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut url = None;
     let mut title = None;
-    let mut port = None;
     let mut threads = None;
     let mut queue = None;
 
@@ -128,7 +125,6 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         match key {
             "url" => set(&mut url, value.to_string(), line, key)?,
             "title" => set(&mut title, value.to_string(), line, key)?,
-            "port" => set(&mut port, parse_number(value, line, key, U16_RANGE)?, line, key)?,
             "threads" => set(&mut threads, parse_number(value, line, key, U16_RANGE)?, line, key)?,
             "queue" => set(&mut queue, parse_number(value, line, key, U8_RANGE)?, line, key)?,
             _ => unreachable!("every entry in KEYS is matched"),
@@ -138,9 +134,6 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let mut config = Config::with_url(url.ok_or(ConfigError::MissingKey("url"))?);
     if let Some(title) = title {
         config.title = title;
-    }
-    if let Some(port) = port {
-        config.port = port;
     }
     if let Some(threads) = threads {
         config.threads = threads;
@@ -197,7 +190,6 @@ mod tests {
         let config = Config::with_url(URL);
         assert_eq!(config.url, URL);
         assert_eq!(config.title, "My Site");
-        assert_eq!(config.port.get(), 8080);
         assert_eq!(config.threads.get(), 8);
         assert_eq!(config.queue.get(), 255);
     }
@@ -214,7 +206,6 @@ mod tests {
         let text = "\
 url = https://blog.example.com
 title = Paperweight
-port = 3000
 threads = 4
 queue = 16
 ";
@@ -223,7 +214,6 @@ queue = 16
             Config {
                 url: "https://blog.example.com".into(),
                 title: "Paperweight".into(),
-                port: nz16(3000),
                 threads: nz16(4),
                 queue: NonZeroU8::new(16).unwrap(),
             }
@@ -233,15 +223,15 @@ queue = 16
     #[test]
     fn unspecified_keys_keep_defaults() {
         assert_eq!(
-            parse("url = https://example.com\nport = 9000").unwrap(),
-            Config { port: nz16(9000), ..Config::with_url(URL) }
+            parse("url = https://example.com\nthreads = 2").unwrap(),
+            Config { threads: nz16(2), ..Config::with_url(URL) }
         );
     }
 
     #[test]
     fn key_order_does_not_matter() {
-        let a = parse("port = 9000\nurl = https://example.com\ntitle = X").unwrap();
-        let b = parse("title = X\nurl = https://example.com\nport = 9000").unwrap();
+        let a = parse("threads = 2\nurl = https://example.com\ntitle = X").unwrap();
+        let b = parse("title = X\nurl = https://example.com\nthreads = 2").unwrap();
         assert_eq!(a, b);
     }
 
@@ -278,9 +268,9 @@ queue = 16
 
     #[test]
     fn numeric_bounds_parse() {
-        let config = parse("url = x\nthreads = 1\nport = 65535\nqueue = 255").unwrap();
-        assert_eq!(config.threads.get(), 1);
-        assert_eq!(config.port.get(), u16::MAX);
+        assert_eq!(parse("url = x\nthreads = 1").unwrap().threads.get(), 1);
+        let config = parse("url = x\nthreads = 65535\nqueue = 255").unwrap();
+        assert_eq!(config.threads.get(), u16::MAX);
         assert_eq!(config.queue.get(), u8::MAX);
     }
 
@@ -289,7 +279,7 @@ queue = 16
     #[test]
     fn url_is_required() {
         assert!(matches!(parse(""), Err(ConfigError::MissingKey("url"))));
-        assert!(matches!(parse("port = 9000"), Err(ConfigError::MissingKey("url"))));
+        assert!(matches!(parse("threads = 2"), Err(ConfigError::MissingKey("url"))));
     }
 
     #[test]
@@ -315,6 +305,12 @@ queue = 16
     }
 
     #[test]
+    fn port_is_not_configurable() {
+        // The listen address is fixed (DECISIONS #29), so a repo push can't change it.
+        assert!(matches!(parse("url = x\nport = 80"), Err(ConfigError::UnknownKey { line: 2, .. })));
+    }
+
+    #[test]
     fn keys_are_case_sensitive() {
         assert!(matches!(parse("URL = x"), Err(ConfigError::UnknownKey { .. })));
     }
@@ -322,14 +318,14 @@ queue = 16
     #[test]
     fn duplicate_keys_are_rejected() {
         assert!(matches!(
-            parse("url = a\nport = 1\nport = 2"),
-            Err(ConfigError::DuplicateKey { line: 3, key: "port" })
+            parse("url = a\nthreads = 1\nthreads = 2"),
+            Err(ConfigError::DuplicateKey { line: 3, key: "threads" })
         ));
     }
 
     #[test]
     fn zero_is_rejected_for_numeric_keys() {
-        for key in ["threads", "port", "queue"] {
+        for key in ["threads", "queue"] {
             let text = format!("url = x\n{key} = 0");
             assert_eq!(invalid_kind(parse(&text), key), IntErrorKind::Zero, "key {key}");
         }
@@ -337,20 +333,19 @@ queue = 16
 
     #[test]
     fn out_of_range_numbers_are_rejected() {
-        assert_eq!(invalid_kind(parse("url = x\nport = 65536"), "port"), IntErrorKind::PosOverflow);
         assert_eq!(invalid_kind(parse("url = x\nthreads = 65536"), "threads"), IntErrorKind::PosOverflow);
         assert_eq!(invalid_kind(parse("url = x\nqueue = 256"), "queue"), IntErrorKind::PosOverflow);
     }
 
     #[test]
     fn negative_and_non_numeric_values_are_rejected() {
-        assert_eq!(invalid_kind(parse("url = x\nport = -1"), "port"), IntErrorKind::InvalidDigit);
-        assert_eq!(invalid_kind(parse("url = x\nport = abc"), "port"), IntErrorKind::InvalidDigit);
+        assert_eq!(invalid_kind(parse("url = x\nthreads = -1"), "threads"), IntErrorKind::InvalidDigit);
+        assert_eq!(invalid_kind(parse("url = x\nthreads = abc"), "threads"), IntErrorKind::InvalidDigit);
     }
 
     #[test]
     fn first_error_stops_parsing() {
-        assert!(matches!(parse("bogus = 1\nport = 0"), Err(ConfigError::UnknownKey { line: 1, .. })));
+        assert!(matches!(parse("bogus = 1\nthreads = 0"), Err(ConfigError::UnknownKey { line: 1, .. })));
     }
 
     #[test]

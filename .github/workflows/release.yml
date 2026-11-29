@@ -1,0 +1,67 @@
+# Pushing a version tag (e.g. v0.1.1) tests everything, builds the .deb packages, checks
+# that they install and work on each supported Ubuntu release, and publishes them as a
+# GitHub release. Only GitHub's own checkout action is used; everything else is tools
+# already on the runner.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal \
+            --target x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+          rustup default stable
+
+      - name: Tag matches the workspace version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME doesn't match the version in Cargo.toml ($version)"
+            exit 1
+          fi
+
+      - name: The server has no dependencies (DECISIONS #23)
+        run: test "$(cargo tree -p paperweight -e normal --prefix none | wc -l)" = 1
+
+      - name: Test (amd64)
+        run: cargo test --locked
+
+      - name: Test (arm64, under QEMU)
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER: qemu-aarch64-static
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user-static
+          cargo test --locked --release --target aarch64-unknown-linux-musl
+
+      - name: Build packages
+        run: |
+          packaging/deb/build-deb.sh x86_64-unknown-linux-musl
+          packaging/deb/build-deb.sh aarch64-unknown-linux-musl
+
+      - name: Install and run on Ubuntu 22.04, 24.04 and 26.04
+        run: |
+          for ubuntu in 22.04 24.04 26.04; do
+            echo "::group::Ubuntu $ubuntu"
+            packaging/deb/test-in-docker.sh "$ubuntu" target/deb/paperweight_*_amd64.deb
+            echo "::endgroup::"
+          done
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" target/deb/*.deb \
+            --title "paperweight $GITHUB_REF_NAME" --generate-notes

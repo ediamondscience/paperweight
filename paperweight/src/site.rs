@@ -12,7 +12,9 @@ use std::path::{Component, Path, PathBuf};
 pub enum Resolved {
     File(PathBuf),
     /// A directory was requested without its trailing slash. The value is a relative
-    /// `Location` (e.g. `hello/`), so redirects stay correct behind a path-prefixing proxy.
+    /// `Location` (e.g. `./hello/`), so redirects stay correct behind a path-prefixing
+    /// proxy. The leading `./` means it can never be read as a scheme or a host, whatever
+    /// the directory is called (a folder named `http:` would otherwise redirect off-site).
     Redirect(String),
     NotFound,
     BadRequest,
@@ -59,7 +61,7 @@ pub fn resolve(site: &Path, target: &str) -> Resolved {
     if meta.is_dir() {
         if !path.ends_with('/') {
             let last = path.rsplit('/').next().unwrap_or_default();
-            return Resolved::Redirect(format!("{last}/{query}"));
+            return Resolved::Redirect(format!("./{last}/{query}"));
         }
         return match canonical_inside(&root, &real.join("index.html")) {
             Some(index) if index.is_file() => Resolved::File(index),
@@ -191,8 +193,8 @@ mod tests {
     #[test]
     fn directory_without_slash_redirects_relatively() {
         let s = site();
-        assert_eq!(resolve(s.path(), "/posts/hello%20world"), Resolved::Redirect("hello%20world/".into()));
-        assert_eq!(resolve(s.path(), "/posts?x=1"), Resolved::Redirect("posts/?x=1".into()));
+        assert_eq!(resolve(s.path(), "/posts/hello%20world"), Resolved::Redirect("./hello%20world/".into()));
+        assert_eq!(resolve(s.path(), "/posts?x=1"), Resolved::Redirect("./posts/?x=1".into()));
     }
 
     #[test]

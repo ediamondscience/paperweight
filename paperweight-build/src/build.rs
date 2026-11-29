@@ -309,7 +309,7 @@ fn assemble(
         for entry in files.iter().filter(|e| e.path != index.path) {
             if is_markdown(&entry.path) {
                 let rendered = cache.render(&out.source(&entry.path), &entry.object, None)?;
-                let rel = links::md_to_html(&entry.path);
+                let rel = html_path(&entry.path);
                 let depth = rel.matches('/').count();
                 let stem = rel.rsplit('/').next().unwrap_or(&rel).trim_end_matches(".html");
                 let title = rendered.title.as_deref().unwrap_or(stem);
@@ -351,8 +351,18 @@ fn assemble(
     Ok(posts.len())
 }
 
+/// Whether a repo file is Markdown. This works on file paths, not URLs: `?` and `#` are
+/// ordinary characters in a file name.
 fn is_markdown(path: &str) -> bool {
-    links::md_to_html(path) != path
+    let file = path.rsplit('/').next().unwrap_or(path);
+    file.len() > ".md".len() && file.to_ascii_lowercase().ends_with(".md")
+}
+
+/// Where a Markdown file's page is written: `a/notes.md` -> `a/notes.html`, and
+/// `a/sub/index.md` -> `a/sub/index.html` (which a link to it, rewritten by
+/// [`links::md_to_html`] to `a/sub/`, reaches).
+fn html_path(md: &str) -> String {
+    format!("{}.html", &md[..md.len() - ".md".len()])
 }
 
 fn read_lossy(path: &Path) -> Result<String, BuildError> {

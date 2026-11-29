@@ -15,7 +15,8 @@ reverse proxy. It's written in Rust.
 
 This is a Cargo workspace with two packages (DECISIONS #23):
 
-- `paperweight/` is the server. It has **no** third-party dependencies, ever.
+- `paperweight/` is the server. It has **no** third-party dependencies and no `unsafe`
+  code, ever (DECISIONS #23, #31).
 - `paperweight-build/` is the builder. All dependencies go here.
 
 ## Conventions
@@ -28,5 +29,15 @@ This is a Cargo workspace with two packages (DECISIONS #23):
   cache and the "up to date" check are keyed on it.
 - A new builder crate needs a README Dependencies table entry explaining why
   (DECISIONS #12).
+- Packaging lives in `packaging/deb/` (DECISIONS #28). After changing it, rebuild the
+  `.deb` and run `packaging/deb/test-in-docker.sh` on 22.04 and the newest Ubuntu.
+- Releases are `v<version>` tags. The release workflow refuses a tag that doesn't match
+  `Cargo.toml`.
+- Security tests use fixed input lists, never random inputs, so failures reproduce. When
+  a security bug turns up, add the input that found it to the matching list in
+  `paperweight/tests/hostile_inputs.rs` or the hostile-content section of
+  `paperweight-build/tests/build.rs`.
+- The server runs in a tight systemd sandbox (DECISIONS #30): no `/etc`, no IPv6, no
+  network beyond localhost, no other programs. Check new server code against it.
 - Keep features minimal. If something adds request-time work or a dependency, question it
   first.

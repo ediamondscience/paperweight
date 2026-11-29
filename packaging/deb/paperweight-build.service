@@ -1,0 +1,41 @@
+[Unit]
+Description=paperweight blog builder
+Documentation=https://github.com/ediamondscience/paperweight
+After=network-online.target
+Wants=network-online.target
+# Skipped quietly until the posts repo has been cloned.
+ConditionPathExists=/var/lib/paperweight/repo/.git
+
+[Service]
+Type=oneshot
+User=paperweight-build
+Group=paperweight
+ExecStart=/usr/bin/paperweight-build /var/lib/paperweight
+# Builds are readable by the server's group, writable only by the builder (DECISIONS #27).
+UMask=0027
+Nice=10
+IOSchedulingClass=idle
+
+# The builder runs git and ssh, so it gets network access and write access to the data
+# directory, and nothing more.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/paperweight
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged

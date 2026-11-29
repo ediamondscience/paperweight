@@ -1,0 +1,18 @@
+Package: paperweight
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Ed Diamond <https://github.com/ediamondscience/paperweight/issues>
+Installed-Size: @SIZE@
+Depends: adduser, git, init-system-helpers
+Recommends: openssh-client
+Suggests: caddy
+Section: web
+Priority: optional
+Homepage: https://github.com/ediamondscience/paperweight
+Description: Markdown in, blog out
+ paperweight turns a git repository of Markdown posts into a static blog and
+ serves it on localhost, behind a reverse proxy such as Caddy.
+ .
+ A systemd timer fetches the repo every five minutes and rebuilds only what
+ changed. The server is a separate program with no third-party dependencies
+ that only reads the built files.

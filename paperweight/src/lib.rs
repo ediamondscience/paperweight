@@ -4,6 +4,9 @@
 //!
 //! This crate must never gain third-party dependencies (DECISIONS #23).
 
+// No unsafe code in the server, ever (DECISIONS #31).
+#![forbid(unsafe_code)]
+
 pub mod config;
 pub mod data_dir;
 pub mod http;

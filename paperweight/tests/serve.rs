@@ -115,7 +115,7 @@ fn redirects_directory_without_slash() {
     let addr = start(&s.0);
     let reply = get(&addr, "/posts/hello");
     assert_eq!(reply.status, 301);
-    assert_eq!(reply.header("Location"), Some("hello/"));
+    assert_eq!(reply.header("Location"), Some("./hello/"));
 }
 
 #[test]

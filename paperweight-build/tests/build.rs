@@ -93,6 +93,12 @@ impl Fixture {
         fs::read_to_string(self.data.site().join(rel)).unwrap_or_else(|e| panic!("site/{rel}: {e}"))
     }
 
+    /// Like `site`, but with UTC written as `Z`. Older git (Ubuntu 22.04's and 24.04's)
+    /// prints `+00:00` instead; both are valid `<time datetime>` values.
+    fn site_utc(&self, rel: &str) -> String {
+        self.site(rel).replace("+00:00\"", "Z\"")
+    }
+
     fn has(&self, rel: &str) -> bool {
         self.data.site().join(rel).exists()
     }
@@ -153,7 +159,7 @@ fn builds_a_complete_site() {
     assert!(home.contains("<p>The first post.</p>"), "{home}");
     assert!(home.contains("<p>Written by hand.</p>"), "{home}");
 
-    let post = f.site("posts/hello world/index.html");
+    let post = f.site_utc("posts/hello world/index.html");
     assert!(post.contains("<title>Hello, world · Test &amp; Blog</title>"), "{post}");
     assert!(post.contains("<h1>Hello, world</h1>"), "{post}");
     assert!(post.contains("Published <time datetime=\"2026-01-10T09:00:00Z\">2026-01-10</time>"), "{post}");
@@ -240,7 +246,7 @@ fn edits_update_the_last_edited_date() {
     f.commit("2026-04-02T09:00:00Z");
     let report = f.built();
     assert_eq!(report.rendered, 1);
-    let post = f.site("posts/hello world/index.html");
+    let post = f.site_utc("posts/hello world/index.html");
     assert!(post.contains("Published <time datetime=\"2026-01-10T09:00:00Z\">"), "{post}");
     assert!(post.contains("Updated <time datetime=\"2026-04-02T09:00:00Z\">2026-04-02</time>"), "{post}");
 }
@@ -420,4 +426,144 @@ fn missing_repo_is_explained() {
     let err = build::update_and_build(&DataDir::new(&tmp.0)).unwrap_err();
     assert!(matches!(err, BuildError::NoRepo(_)));
     assert!(err.to_string().contains("git clone"), "{err}");
+}
+
+#[test]
+fn page_paths_are_file_paths_not_urls() {
+    // Regression: `?` and `#` in a file name were read as a URL query and fragment, so
+    // the Markdown wasn't rendered, and a nested `sub/index.md` was written as `sub/`.
+    let f = blog();
+    f.write("posts/q?a#b/index.md", "# Q\n\n[sub](sub/index.md) [n](notes%231.md)\n");
+    f.write("posts/q?a#b/sub/index.md", "# Sub\n\nNested.");
+    f.write("posts/q?a#b/notes#1.md", "# Notes 1\n\nHash.");
+    f.commit("2026-03-01T09:00:00Z");
+    f.built();
+    let post = f.site("posts/q?a#b/index.html");
+    assert!(post.contains("<h1>Q</h1>"), "{post}");
+    assert!(post.contains("href=\"sub/\""), "{post}");
+    assert!(post.contains("href=\"notes%231.html\""), "{post}");
+    assert!(f.site("posts/q?a#b/sub/index.html").contains("<h1>Sub</h1>"));
+    assert!(f.site("posts/q?a#b/notes#1.html").contains("<h1>Notes 1</h1>"));
+    assert!(!f.has("posts/q?a#b/index.md"), "Markdown source must not be published");
+}
+
+// ---- Hostile content, from fixed lists (OWASP A05 injection, A08 integrity) ----
+//
+// Post bodies, raw HTML included, are trusted: they're the author's own content (#10).
+// Everything the builder generates around them is not allowed to be fooled: folder
+// names, titles, summaries, the site title and CSS file names must all come out
+// escaped, in every page and in the feed. Like the server's hostile-input tests, these
+// lists are fixed, so failures always reproduce. Add new cases to the lists.
+
+/// Post folder names that try to break out of an attribute, a URL, an XML section, the
+/// filesystem, or a command line.
+const HOSTILE_SLUGS: &[&str] = &[
+    "\"><img src=x onerror=alert(1)>",
+    "'><script>alert(1)",
+    "javascript:alert(1)",
+    "]]>",
+    "a&amp;b",
+    "100%",
+    "%2e%2e",
+    "?query#frag",
+    "-rf",
+    "--output=x",
+    "new\nline",
+    "tab\there",
+    "café ünïcode",
+    "space at end ",
+];
+
+/// Post titles, written with Markdown escapes so they reach the builder as text.
+const HOSTILE_TITLES: &[&str] = &[
+    r"\<script\>alert(1)\</script\>",
+    r"\</title\>\<script\>x\</script\>",
+    r#"\"\>\<img src=x onerror=alert(1)\>"#,
+    r"]]\> & ]]\>",
+    r"1 \< 2 & 3 \> 2",
+    "&lt;already escaped&gt;",
+];
+
+const HOSTILE_SITE_TITLE: &str = "<b>Blog</b> & \"Co\" ]]> <script>alert(1)</script>";
+const HOSTILE_CSS: &[&str] = &["css/\"><script>alert(1)</script>.css", "css/a'b.css", "css/sp ace.css"];
+
+/// Every `href="..."` and `src="..."` value in a page.
+fn url_attributes(html: &str) -> Vec<&str> {
+    let mut values = Vec::new();
+    for attr in [" href=\"", " src=\""] {
+        let mut rest = html;
+        while let Some(start) = rest.find(attr) {
+            rest = &rest[start + attr.len()..];
+            let end = rest.find('"').expect("unterminated attribute");
+            values.push(&rest[..end]);
+            rest = &rest[end..];
+        }
+    }
+    values
+}
+
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() { out.extend(files_under(&path)) } else { out.push(path) }
+    }
+    out
+}
+
+#[test]
+fn hostile_names_and_titles_are_always_escaped() {
+    let f = Fixture::new();
+    f.write("paperweight.conf", &format!("url = https://blog.example.com\ntitle = {HOSTILE_SITE_TITLE}\n"));
+    for css in HOSTILE_CSS {
+        f.write(css, "body {}");
+    }
+    let long = "x".repeat(200);
+    let slugs: Vec<&str> = HOSTILE_SLUGS.iter().copied().chain([long.as_str()]).collect();
+    for (i, slug) in slugs.iter().enumerate() {
+        // Half the posts get a hostile title; the rest fall back to their hostile folder name.
+        let heading = HOSTILE_TITLES.get(i).map(|t| format!("# {t}\n\n")).unwrap_or_default();
+        f.write(
+            &format!("posts/{slug}/index.md"),
+            &format!("{heading}\\<img src=x onerror=alert(1)\\> & \"summary\" ]]\\>\n\n![pic](pic.png)\n"),
+        );
+        f.write(&format!("posts/{slug}/pic.png"), "PNG");
+    }
+    f.commit("2026-01-10T09:00:00Z");
+    let report = f.built();
+    assert_eq!(report.posts, slugs.len(), "{:?}", report.warnings);
+
+    let site = fs::canonicalize(f.data.site()).unwrap();
+    for slug in &slugs {
+        assert!(f.has(&format!("posts/{slug}/index.html")), "post {slug:?} missing");
+        assert_eq!(f.site(&format!("posts/{slug}/pic.png")), "PNG", "{slug:?}");
+    }
+    for path in files_under(&site) {
+        // Nothing generated lands outside the build directory.
+        assert!(fs::canonicalize(&path).unwrap().starts_with(&site), "{}", path.display());
+        let name = path.to_string_lossy();
+        if !(name.ends_with(".html") || name.ends_with(".xml")) {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        let rel = path.strip_prefix(&site).unwrap().display();
+        for raw in ["<script", "<img src=x", "<b>Blog"] {
+            assert!(!text.contains(raw), "{rel} contains raw {raw:?}");
+        }
+        if name.ends_with(".xml") {
+            assert!(!text.contains("]]>"), "{rel}: `]]>` is not allowed in XML text");
+            continue;
+        }
+        for url in url_attributes(&text) {
+            let allowed = |c: char| c.is_ascii_alphanumeric() || "-._~/%#:".contains(c);
+            assert!(url.chars().all(allowed), "{rel}: unsafe characters in URL {url:?}");
+            let scheme = url.split_once(':').map(|(s, _)| s).filter(|s| !s.contains('/'));
+            assert!(matches!(scheme, None | Some("https")), "{rel}: URL {url:?} has a scheme");
+        }
+    }
+
+    // Only the data directory's own entries exist next to the clone.
+    let mut top: Vec<String> = fs::read_dir(f.data.root()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    top.sort();
+    assert_eq!(top, ["builds", "repo", "site"]);
 }

@@ -1,0 +1,55 @@
+#!/bin/sh
+set -e
+
+DATA=/var/lib/paperweight
+BUILDER_HOME=/var/lib/paperweight-build
+
+if [ "$1" = configure ]; then
+    # DECISIONS #27: the builder writes, the server only reads. Both share the
+    # `paperweight` group, which is how the server can read what the builder writes.
+    if ! getent group paperweight >/dev/null; then
+        addgroup --system --quiet paperweight
+    fi
+    if ! getent passwd paperweight >/dev/null; then
+        adduser --system --quiet --ingroup paperweight --no-create-home \
+            --home /nonexistent --shell /usr/sbin/nologin paperweight
+    fi
+    if ! getent passwd paperweight-build >/dev/null; then
+        adduser --system --quiet --ingroup paperweight \
+            --home "$BUILDER_HOME" --shell /usr/sbin/nologin paperweight-build
+        # Holds the builder's git credentials. Owner only.
+        chown paperweight-build:paperweight "$BUILDER_HOME"
+        chmod 0700 "$BUILDER_HOME"
+    fi
+    # Created once; an admin's later changes to ownership or mode are kept.
+    if [ ! -d "$DATA" ]; then
+        mkdir -p "$DATA"
+        chown paperweight-build:paperweight "$DATA"
+        chmod 0750 "$DATA"
+    fi
+fi
+
+# Enable the units, respecting an admin who disabled them (as debhelper does).
+if [ "$1" = configure ] || [ "$1" = abort-upgrade ] || [ "$1" = abort-deconfigure ] || [ "$1" = abort-remove ]; then
+    for unit in paperweight.service paperweight-build.timer; do
+        deb-systemd-helper unmask "$unit" >/dev/null || true
+        if deb-systemd-helper --quiet was-enabled "$unit"; then
+            deb-systemd-helper enable "$unit" >/dev/null || true
+        else
+            deb-systemd-helper update-state "$unit" >/dev/null || true
+        fi
+    done
+    if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload >/dev/null || true
+        # Both units are skipped until the repo is cloned, so starting them is harmless.
+        # On upgrade, the restart picks up the new server binary.
+        if [ -n "$2" ]; then action=restart; else action=start; fi
+        deb-systemd-invoke "$action" paperweight-build.timer paperweight.service >/dev/null || true
+    fi
+fi
+
+if [ "$1" = configure ] && [ -z "$2" ] && [ ! -e "$DATA/repo" ]; then
+    echo "paperweight: next, clone your posts repo. See /usr/share/doc/paperweight/README.md"
+fi
+
+exit 0
