@@ -37,7 +37,8 @@ This is a Cargo workspace with two packages (DECISIONS #23):
   a security bug turns up, add the input that found it to the matching list in
   `paperweight/tests/hostile_inputs.rs` or the hostile-content section of
   `paperweight-build/tests/build.rs`.
-- The server runs in a tight systemd sandbox (DECISIONS #30): no `/etc`, no IPv6, no
-  network beyond localhost, no other programs. Check new server code against it.
+- The server runs in a tight systemd sandbox (DECISIONS #30, #32): no `/etc`, no IPv6,
+  no traffic beyond `127.0.0.1`, no outgoing connections (`connect` is forbidden), no
+  other programs. Check new server code against it.
 - Keep features minimal. If something adds request-time work or a dependency, question it
   first.
