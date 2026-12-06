@@ -26,7 +26,9 @@ This is a Cargo workspace with two packages (DECISIONS #23):
   only the `paperweight` line.
 - Only `main` prints errors and exits. Everything else returns `Result` (DECISIONS #14).
 - Any change to the builder's generated output needs a workspace version bump. The render
-  cache and the "up to date" check are keyed on it.
+  cache and the "up to date" check are keyed on it. CI enforces this on branches: any
+  change under `paperweight-build/` outside `tests/`, or to `Cargo.lock`, needs a version
+  higher than main's.
 - A new builder crate needs a README Dependencies table entry explaining why
   (DECISIONS #12).
 - Packaging lives in `packaging/deb/` (DECISIONS #28). After changing it, rebuild the
