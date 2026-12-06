@@ -660,3 +660,27 @@ GitHub Actions still never deploys to a blog's server (#5).
 - Two workflows with copies of the same steps. They drift apart.
 - Rebuilding the packages in the release job, to avoid the artifact actions. The published
   files wouldn't be the ones that were tested.
+
+## 34. Home page summaries end with a "Read more" link
+
+*2026-12-05*
+
+**Decision:** This extends #9:
+- On the home page, each post's summary is followed by
+  `<p><a href="…" aria-label="Read more: <title>">Read more</a></p>`.
+- A post with no summary gets no link. Its title is the whole entry.
+- The `/posts/` list is unchanged. It shows only titles, so the titles are clearly the
+  links.
+
+**Why:**
+- A first paragraph often reads as a complete thought, so readers took the summary for
+  the whole post and never found the title link.
+- CSS can add a visual cue, but it can't add a real link. Every site would need the same
+  workaround, and it would fail for keyboard and screen reader users.
+- The `aria-label` gives each link a distinct name, so a screen reader's list of links
+  isn't a column of identical "Read more" entries.
+
+**Rejected:**
+- Leaving it to authors' CSS, for the reasons above.
+- Making the whole entry one link. A link holding a heading and paragraphs is awkward for
+  screen readers and hard to restyle.

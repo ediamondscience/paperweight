@@ -227,7 +227,8 @@ git add posts/hello-world && git commit -m "Hello, world" && git push
 
 ## Generated pages
 
-- `/`: the home page, listing the 10 most recent posts with their summaries.
+- `/`: the home page, listing the 10 most recent posts with their summaries. Each summary
+  ends with a "Read more" link to the post.
 - `/posts/`: every post on a single page, newest first.
 - `/posts/<slug>/`: an individual post.
 - `/feed.xml`: an RSS 2.0 feed of the 20 most recent posts, with full content.
