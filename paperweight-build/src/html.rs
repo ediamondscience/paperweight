@@ -121,10 +121,14 @@ pub fn home_main(recent: &[Listing], has_more: bool) -> String {
     }
     for post in recent {
         out.push_str("<article>\n");
-        let _ = writeln!(out, "<h2><a href=\"posts/{}/\">{}</a></h2>", encode_path(post.slug), escape(post.title));
+        let href = format!("posts/{}/", encode_path(post.slug));
+        let title = escape(post.title);
+        let _ = writeln!(out, "<h2><a href=\"{href}\">{title}</a></h2>");
         let _ = writeln!(out, "<p>{}</p>", time(&post.dates.published));
+        // A summary can read like the whole post, so say there's more (DECISIONS #34).
         if !post.summary.is_empty() {
             let _ = writeln!(out, "<p>{}</p>", escape(post.summary));
+            let _ = writeln!(out, "<p><a href=\"{href}\" aria-label=\"Read more: {title}\">Read more</a></p>");
         }
         out.push_str("</article>\n");
     }
@@ -333,8 +337,10 @@ mod tests {
         let posts = [Listing { slug: "a b", title: "A & B", summary: "Sum <mary>", dates: &d }];
         let home = home_main(&posts, true);
         assert!(home.contains("<a href=\"posts/a%20b/\">A &amp; B</a>"), "{home}");
-        assert!(home.contains("<p>Sum &lt;mary&gt;</p>"), "{home}");
+        assert!(home.contains("<p>Sum &lt;mary&gt;</p>\n<p><a href=\"posts/a%20b/\" aria-label=\"Read more: A &amp; B\">Read more</a></p>"), "{home}");
         assert!(home.contains("<a href=\"posts/\">All posts</a>"), "{home}");
+        let bare = [Listing { slug: "a", title: "A", summary: "", dates: &d }];
+        assert!(!home_main(&bare, false).contains("Read more"), "no summary, nothing more to read");
         assert!(!home_main(&posts, false).contains("All posts"));
         assert!(home_main(&[], false).contains("No posts yet."));
 

@@ -157,6 +157,7 @@ fn builds_a_complete_site() {
     assert!(newer < older, "newest first:\n{home}");
     assert!(home.contains("<a href=\"posts/hello%20world/\">"), "{home}");
     assert!(home.contains("<p>The first post.</p>"), "{home}");
+    assert!(home.contains("<a href=\"posts/hello%20world/\" aria-label=\"Read more: Hello, world\">Read more</a>"), "{home}");
     assert!(home.contains("<p>Written by hand.</p>"), "{home}");
 
     let post = f.site_utc("posts/hello world/index.html");
