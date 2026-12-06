@@ -67,3 +67,35 @@ jobs:
           path: target/deb/*.deb
           if-no-files-found: error
           retention-days: 7
+
+  # The render cache and the "up to date" check are keyed on the workspace version, so a
+  # change that can alter the generated site needs a bump. Any builder change outside its
+  # tests, or any Cargo.lock change, counts. Branches only: main has nothing to compare
+  # against, and release.yml checks tags itself.
+  version-bump:
+    if: startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Builder changes come with a version bump
+        run: |
+          version() { sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1; }
+          base=$(git merge-base HEAD origin/main)
+          changed=$(git diff --name-only "$base" HEAD -- \
+            paperweight-build Cargo.lock ':(exclude)paperweight-build/tests')
+          if [ -z "$changed" ]; then
+            echo "The builder didn't change, so no version bump is needed."
+            exit 0
+          fi
+          main_version=$(git show origin/main:Cargo.toml | version)
+          branch_version=$(version < Cargo.toml)
+          newest=$(printf '%s\n%s\n' "$main_version" "$branch_version" | sort -V | tail -n 1)
+          if [ "$branch_version" = "$main_version" ] || [ "$newest" != "$branch_version" ]; then
+            echo "::error::The builder changed, so version in Cargo.toml must be higher than main's ($main_version). It's $branch_version. Changed files:"
+            echo "$changed"
+            exit 1
+          fi
+          echo "The builder changed and the version went from $main_version to $branch_version."

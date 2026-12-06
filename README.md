@@ -357,7 +357,9 @@ If CI passes, the release workflow publishes a GitHub release with the exact pac
 tested.
 
 CI also runs on every push to a branch, without publishing anything. Its packages are kept
-for 7 days as a download on the run's page.
+for 7 days as a download on the run's page. On branches, CI also fails if the builder
+(`paperweight-build/` outside its tests) or `Cargo.lock` changed but `version` isn't higher
+than main's, because the render cache is keyed on the version.
 
 ## License
 
