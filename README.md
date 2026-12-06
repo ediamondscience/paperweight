@@ -138,18 +138,27 @@ The binaries are fully static, so the same package works on every Ubuntu release
 4. Point Caddy at it:
    ```
    blog.example.com {
+       encode zstd gzip
        reverse_proxy 127.0.0.1:8080
    }
    ```
+   `encode` compresses pages for browsers that support it. paperweight doesn't compress
+   anything itself.
+
    Once HTTPS is working, you can also tell browsers to only ever use HTTPS for your
    site. Browsers remember this for the `max-age` you set (here, a year), so add it only
    after you're sure you'll keep HTTPS:
    ```
    blog.example.com {
+       encode zstd gzip
        reverse_proxy 127.0.0.1:8080
        header Strict-Transport-Security "max-age=31536000"
    }
    ```
+   Caddy's admin API listens on `localhost:2019` by default, and any program on the
+   machine can use it to change Caddy's config. paperweight's sandbox can't reach it, but
+   other programs can. To limit it to the `caddy` user, add
+   `{ admin unix//var/lib/caddy/admin.sock }` at the top of the Caddyfile.
    paperweight sends the headers that matter for its own responses: a `Content-Type`
    with `charset=utf-8` on all text, and `X-Content-Type-Options: nosniff`.
 
@@ -279,7 +288,9 @@ title = My Blog
   the data directory for the builder.
   - The server runs in an empty root directory that holds only its own binary and the
     data directory. It can't see `/etc`, a shell, other programs or other users' files.
-  - It can only create IPv4 sockets, and only exchange traffic with this machine.
+  - It can only create IPv4 sockets, and only exchange traffic with `127.0.0.1`.
+  - It can accept connections but never open one, so it can't reach other services on
+    the machine, such as your reverse proxy's admin API.
   - To see exactly what's locked down, and what isn't, run
     `systemd-analyze security paperweight.service`.
 - **Nothing runs per request.** There's no templating, scripting or shelling out on the
@@ -335,12 +346,18 @@ To release, bump `version` in the root `Cargo.toml`, commit, then push a matchin
 git tag v0.1.2 && git push origin v0.1.2
 ```
 
-The [release workflow](.github/workflows/release.yml) then:
-1. runs the tests on amd64, and on arm64 under QEMU;
-2. checks that the server still has no dependencies;
+The [release workflow](.github/workflows/release.yml) then checks that the tag matches
+`version` and runs the [CI workflow](.github/workflows/ci.yml), which:
+1. checks that the server still has no dependencies;
+2. runs the tests on amd64, and on arm64 under QEMU;
 3. builds both packages;
-4. installs and runs the amd64 package on Ubuntu 22.04, 24.04 and 26.04;
-5. publishes a GitHub release with both packages attached.
+4. installs and runs the amd64 package on Ubuntu 22.04, 24.04 and 26.04.
+
+If CI passes, the release workflow publishes a GitHub release with the exact packages CI
+tested.
+
+CI also runs on every push to a branch, without publishing anything. Its packages are kept
+for 7 days as a download on the run's page.
 
 ## License
 

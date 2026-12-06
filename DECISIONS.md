@@ -601,3 +601,62 @@ decision first.
 
 **Rejected:**
 - Socket activation with `PrivateNetwork=yes`.
+
+## 32. The server can't open connections, and only talks to `127.0.0.1`
+
+*2026-12-05*
+
+**Decision:** This tightens the sandbox in #30:
+- `paperweight.service` forbids the `connect` system call. The server accepts
+  connections but never opens one.
+- Traffic is allowed to and from `127.0.0.1` only, not all of `127.0.0.0/8`.
+
+**Why:** #30 let the server reach all of localhost, but other services listen there, and
+some are worth reaching from a compromised server:
+- Caddy's admin API listens on `127.0.0.1:2019` by default. It accepts config changes
+  from any local program, with no password.
+- systemd-resolved's DNS stub listens on `127.0.0.53` and `127.0.0.54`. It forwards
+  queries to the internet, so it's a way out of the sandbox.
+
+Address rules can't keep the server away from the admin API, because both use
+`127.0.0.1`. Blocking `connect` does, because every outgoing TCP connection needs it. UDP
+can send without `connect`, so the address rule is still needed to keep the server away
+from the DNS stub.
+
+**Consequences:** A feature that needs an outgoing connection, even to this machine, needs
+a new decision first. If the server ever calls `connect`, systemd kills it.
+
+**Rejected:**
+- Only telling users to move Caddy's admin API to a Unix socket. It covers only Caddy, and
+  only for users who read that far. The README still suggests it, because other local
+  programs can reach the API too.
+- Filtering by port. systemd's per-service network rules match addresses, not ports.
+
+## 33. CI runs the release checks on every push, and releases publish what CI tested
+
+*2026-12-05*
+
+**Decision:** This extends #28:
+- `ci.yml` runs on every branch push. It runs everything a release checks: the
+  dependency check, the tests on both architectures, both package builds, and the install
+  tests. It publishes nothing.
+- `release.yml` checks the tag, runs `ci.yml`, and publishes the packages that run built
+  and tested. It doesn't build its own.
+- The packages pass from CI to the release job with GitHub's own `upload-artifact` and
+  `download-artifact` actions. Only actions from GitHub's `actions/` organization are
+  used.
+- Only the job that publishes can write to the repo, and it runs no project code.
+
+GitHub Actions still never deploys to a blog's server (#5).
+
+**Why:**
+- Before this, the checks only ran on a release tag. A broken change was found only when
+  someone tried to release it, and a passing run published right away.
+- One workflow holds the checks, so CI and releases can't drift apart.
+- Publishing the files CI tested means the release is the exact build that passed the
+  install tests, not a rebuild.
+
+**Rejected:**
+- Two workflows with copies of the same steps. They drift apart.
+- Rebuilding the packages in the release job, to avoid the artifact actions. The published
+  files wouldn't be the ones that were tested.

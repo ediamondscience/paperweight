@@ -43,14 +43,18 @@ LockPersonality=yes
 MemoryDenyWriteExecute=yes
 
 # The server listens on 127.0.0.1 only (DECISIONS #29): IPv4 sockets, and traffic to
-# and from this machine only.
+# and from 127.0.0.1 only. The rest of 127.0.0.0/8 holds other local services, such as
+# systemd-resolved's DNS stub on 127.0.0.53 (DECISIONS #32).
 RestrictAddressFamilies=AF_INET
 IPAddressDeny=any
-IPAddressAllow=localhost
+IPAddressAllow=127.0.0.1
 
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
+# The server only accepts connections and never opens one, so it can't reach other
+# services on this machine, such as Caddy's admin API (DECISIONS #32).
+SystemCallFilter=~connect
 
 [Install]
 WantedBy=multi-user.target

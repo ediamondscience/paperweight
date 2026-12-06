@@ -1,27 +1,22 @@
-# Pushing a version tag (e.g. v0.1.1) tests everything, builds the .deb packages, checks
-# that they install and work on each supported Ubuntu release, and publishes them as a
-# GitHub release. Only GitHub's own checkout action is used; everything else is tools
-# already on the runner.
+# Pushing a version tag (e.g. v0.1.1) checks that it matches Cargo.toml, runs ci.yml
+# (tests, both packages, install tests on each supported Ubuntu release), and publishes
+# the exact packages ci.yml tested as a GitHub release. Only GitHub's own actions are
+# used; everything else is tools already on the runner.
 name: release
 
 on:
   push:
     tags: ["v*"]
 
+# Read-only by default. Only the publish job, which runs no project code, can write.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  version:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --profile minimal \
-            --target x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
-          rustup default stable
 
       - name: Tag matches the workspace version
         run: |
@@ -31,39 +26,27 @@ jobs:
             exit 1
           fi
 
-      - name: The server has no dependencies (DECISIONS #23)
-        run: test "$(cargo tree -p paperweight -e normal --prefix none | wc -l)" = 1
+  ci:
+    needs: version
+    uses: ./.github/workflows/ci.yml
 
-      - name: Test (amd64)
-        run: cargo test --locked
-
-      - name: Test (arm64, under QEMU)
-        env:
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER: qemu-aarch64-static
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-user-static
-          cargo test --locked --release --target aarch64-unknown-linux-musl
-
-      - name: Build packages
-        run: |
-          packaging/deb/build-deb.sh x86_64-unknown-linux-musl
-          packaging/deb/build-deb.sh aarch64-unknown-linux-musl
-
-      - name: Install and run on Ubuntu 22.04, 24.04 and 26.04
-        run: |
-          for ubuntu in 22.04 24.04 26.04; do
-            echo "::group::Ubuntu $ubuntu"
-            packaging/deb/test-in-docker.sh "$ubuntu" target/deb/paperweight_*_amd64.deb
-            echo "::endgroup::"
-          done
+  publish:
+    needs: ci
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: target/deb
 
       # If the release already exists (made by hand on GitHub, or by an earlier run of
       # this job), attach the packages to it instead of failing.
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" target/deb/*.deb --clobber
